@@ -1,0 +1,6 @@
+{
+  "name": "Pastel Tetris",
+  "description": "A cute, polished pastel arcade Tetris game with glossy 3D blocks, responsive desktop and mobile controls, and local best score tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
