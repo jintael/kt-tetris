@@ -1,136 +1,395 @@
-import React, { useEffect, useRef } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ChevronsDown, RotateCw } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 
 interface TouchControlsProps {
   disabled: boolean;
+  holdUsedThisTurn: boolean;
+  compactLandscape?: boolean;
   onMoveLeft: () => void;
   onMoveRight: () => void;
   onRotate: () => void;
   onSoftDrop: () => void;
   onHardDrop: () => void;
+  onHold: () => void;
 }
 
-function useHoldRepeat(callback: () => void, disabled: boolean, initialDelay = 160, repeatMs = 65) {
-  const timerRef = useRef<number | null>(null);
-  const intervalRef = useRef<number | null>(null);
-  const callbackRef = useRef(callback);
+interface MultiTouchActionConfig {
+  onPress: () => void;
+  disabled: boolean;
+  repeat?: boolean;
+  initialDelayMs?: number;
+  repeatIntervalMs?: number;
+}
+
+function useMultiTouchButton({
+  onPress,
+  disabled,
+  repeat = false,
+  initialDelayMs = 155,
+  repeatIntervalMs = 58,
+}: MultiTouchActionConfig) {
+  const activePointersRef = useRef<Set<number>>(new Set());
+  const delayTimerRef = useRef<number | null>(null);
+  const repeatIntervalRef = useRef<number | null>(null);
+  const onPressRef = useRef(onPress);
+  const [isPressed, setIsPressed] = useState(false);
 
   useEffect(() => {
-    callbackRef.current = callback;
-  }, [callback]);
+    onPressRef.current = onPress;
+  }, [onPress]);
 
-  const stop = () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
+  const stopAll = useCallback(() => {
+    activePointersRef.current.clear();
+    if (delayTimerRef.current !== null) {
+      window.clearTimeout(delayTimerRef.current);
+      delayTimerRef.current = null;
     }
-    if (intervalRef.current !== null) {
-      window.clearInterval(intervalRef.current);
-      intervalRef.current = null;
+    if (repeatIntervalRef.current !== null) {
+      window.clearInterval(repeatIntervalRef.current);
+      repeatIntervalRef.current = null;
+    }
+    setIsPressed(false);
+  }, []);
+
+  useEffect(() => {
+    if (disabled) {
+      stopAll();
+    }
+  }, [disabled, stopAll]);
+
+  useEffect(() => {
+    window.addEventListener('blur', stopAll);
+    return () => {
+      stopAll();
+      window.removeEventListener('blur', stopAll);
+    };
+  }, [stopAll]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (disabled) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without active pointer capture
+    }
+
+    const wasEmpty = activePointersRef.current.size === 0;
+    activePointersRef.current.add(e.pointerId);
+    setIsPressed(true);
+
+    if (!repeat) {
+      onPressRef.current();
+      return;
+    }
+
+    if (wasEmpty) {
+      onPressRef.current();
+      delayTimerRef.current = window.setTimeout(() => {
+        repeatIntervalRef.current = window.setInterval(() => {
+          onPressRef.current();
+        }, repeatIntervalMs);
+      }, initialDelayMs);
     }
   };
 
-  useEffect(() => {
-    if (disabled) stop();
-    return stop;
-  }, [disabled]);
-
-  const start = (e: React.PointerEvent) => {
+  const releasePointer = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
-    if (disabled) return;
-    stop();
-    callbackRef.current();
-    timerRef.current = window.setTimeout(() => {
-      intervalRef.current = window.setInterval(() => {
-        callbackRef.current();
-      }, repeatMs);
-    }, initialDelay);
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size === 0) {
+      stopAll();
+    }
   };
 
   return {
-    onPointerDown: start,
-    onPointerUp: stop,
-    onPointerLeave: stop,
-    onPointerCancel: stop,
+    isPressed,
+    handlers: {
+      onPointerDown: handlePointerDown,
+      onPointerUp: releasePointer,
+      onPointerCancel: releasePointer,
+      onLostPointerCapture: releasePointer,
+      onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    },
   };
 }
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   disabled,
+  holdUsedThisTurn,
+  compactLandscape = false,
   onMoveLeft,
   onMoveRight,
   onRotate,
   onSoftDrop,
   onHardDrop,
+  onHold,
 }) => {
-  const leftHold = useHoldRepeat(onMoveLeft, disabled, 165, 65);
-  const rightHold = useHoldRepeat(onMoveRight, disabled, 165, 65);
-  const downHold = useHoldRepeat(onSoftDrop, disabled, 130, 52);
+  const leftBtn = useMultiTouchButton({
+    onPress: onMoveLeft,
+    disabled,
+    repeat: true,
+    initialDelayMs: 155,
+    repeatIntervalMs: 58,
+  });
 
-  const baseButtonClass =
-    'flex items-center justify-center rounded-2xl border border-[#D4C2F4] bg-[#F4EEFD] text-[#453366] shadow-[0_4px_0_#D1BEF2] active:translate-y-[2px] active:shadow-[0_2px_0_#D1BEF2] transition-all duration-100 select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8D68D9] disabled:opacity-50';
+  const rightBtn = useMultiTouchButton({
+    onPress: onMoveRight,
+    disabled,
+    repeat: true,
+    initialDelayMs: 155,
+    repeatIntervalMs: 58,
+  });
+
+  const downBtn = useMultiTouchButton({
+    onPress: onSoftDrop,
+    disabled,
+    repeat: true,
+    initialDelayMs: 115,
+    repeatIntervalMs: 46,
+  });
+
+  const rotateBtn = useMultiTouchButton({
+    onPress: onRotate,
+    disabled,
+    repeat: false,
+  });
+
+  const dropBtn = useMultiTouchButton({
+    onPress: onHardDrop,
+    disabled,
+    repeat: false,
+  });
+
+  const holdBtn = useMultiTouchButton({
+    onPress: onHold,
+    disabled: disabled || holdUsedThisTurn,
+    repeat: false,
+  });
+
+  const heightClass = compactLandscape ? 'h-11' : 'h-[52px] sm:h-14';
+
+  const makeBtnClass = (
+    pressed: boolean,
+    restingStyle: string,
+    pressedShadow: string,
+    isDisabled = disabled
+  ) =>
+    [
+      'flex items-center justify-center gap-1.5 rounded-2xl border-2 font-display font-bold select-none touch-none transition-all duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8D68D9]',
+      heightClass,
+      restingStyle,
+      isDisabled ? 'opacity-45 pointer-events-none' : 'cursor-pointer',
+      pressed && !isDisabled ? `translate-y-[3px] scale-[0.97] ${pressedShadow}` : '',
+    ].join(' ');
+
+  if (compactLandscape) {
+    return (
+      <div
+        className="w-full max-w-[520px] mx-auto pt-1 pb-0.5 px-1 shrink-0 touch-none select-none"
+        aria-label="Touch controls"
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div className="grid grid-cols-6 gap-2">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Move Left"
+            data-pressed={leftBtn.isPressed}
+            className={makeBtnClass(
+              leftBtn.isPressed,
+              'bg-[#EDE5FA] border-[#C9B4F0] text-[#3F2E61] shadow-[0_4px_0_#C2ACEB]',
+              'shadow-[0_1px_0_#C2ACEB] bg-[#E3D7F8]'
+            )}
+            {...leftBtn.handlers}
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Soft Drop"
+            data-pressed={downBtn.isPressed}
+            className={makeBtnClass(
+              downBtn.isPressed,
+              'bg-[#DEF4FC] border-[#9CD8EE] text-[#225870] shadow-[0_4px_0_#88C8E0]',
+              'shadow-[0_1px_0_#88C8E0] bg-[#CEECFA]'
+            )}
+            {...downBtn.handlers}
+          >
+            <ArrowDown className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Move Right"
+            data-pressed={rightBtn.isPressed}
+            className={makeBtnClass(
+              rightBtn.isPressed,
+              'bg-[#EDE5FA] border-[#C9B4F0] text-[#3F2E61] shadow-[0_4px_0_#C2ACEB]',
+              'shadow-[0_1px_0_#C2ACEB] bg-[#E3D7F8]'
+            )}
+            {...rightBtn.handlers}
+          >
+            <ArrowRight className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled || holdUsedThisTurn}
+            aria-label="Hold Block"
+            data-pressed={holdBtn.isPressed}
+            className={makeBtnClass(
+              holdBtn.isPressed,
+              'bg-[#FFE6EC] border-[#F4B4C2] text-[#7A3043] text-xs shadow-[0_4px_0_#E69CAE]',
+              'shadow-[0_1px_0_#E69CAE] bg-[#FFD7E0]',
+              disabled || holdUsedThisTurn
+            )}
+            {...holdBtn.handlers}
+          >
+            HOLD
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Rotate"
+            data-pressed={rotateBtn.isPressed}
+            className={makeBtnClass(
+              rotateBtn.isPressed,
+              'bg-[#DCF8EA] border-[#96DFBC] text-[#1F593D] shadow-[0_4px_0_#7FD0AA]',
+              'shadow-[0_1px_0_#7FD0AA] bg-[#CBEFD9]'
+            )}
+            {...rotateBtn.handlers}
+          >
+            <RotateCw className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Hard Drop"
+            data-pressed={dropBtn.isPressed}
+            className={makeBtnClass(
+              dropBtn.isPressed,
+              'bg-[#9770E4] border-[#7B55C8] text-white text-xs shadow-[0_4px_0_#6B47BD]',
+              'shadow-[0_1px_0_#6B47BD] bg-[#865FD6]'
+            )}
+            {...dropBtn.handlers}
+          >
+            DROP
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
-      className="w-full max-w-[380px] mx-auto pt-2 pb-1 px-2 md:hidden shrink-0"
+      className="w-full max-w-[440px] mx-auto pt-1.5 pb-1 px-1 shrink-0 touch-none select-none"
       aria-label="Touch controls"
+      onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="grid grid-cols-5 gap-2">
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label="Move Left"
-          className={`${baseButtonClass} h-12`}
-          {...leftHold}
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
+      <div className="space-y-2.5">
+        {/* Top Row: Action Controls (HOLD, Rotate, DROP) */}
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            disabled={disabled || holdUsedThisTurn}
+            aria-label="Hold Block"
+            data-pressed={holdBtn.isPressed}
+            className={makeBtnClass(
+              holdBtn.isPressed,
+              'bg-[#FFE6EC] border-[#F4B4C2] text-[#7A3043] text-sm sm:text-base shadow-[0_4px_0_#E69CAE]',
+              'shadow-[0_1px_0_#E69CAE] bg-[#FFD7E0]',
+              disabled || holdUsedThisTurn
+            )}
+            {...holdBtn.handlers}
+          >
+            HOLD
+          </button>
 
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label="Soft Drop"
-          className={`${baseButtonClass} h-12`}
-          {...downHold}
-        >
-          <ArrowDown className="w-5 h-5" />
-        </button>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Rotate"
+            data-pressed={rotateBtn.isPressed}
+            className={makeBtnClass(
+              rotateBtn.isPressed,
+              'bg-[#DCF8EA] border-[#96DFBC] text-[#1F593D] text-sm sm:text-base shadow-[0_4px_0_#7FD0AA]',
+              'shadow-[0_1px_0_#7FD0AA] bg-[#CBEFD9]'
+            )}
+            {...rotateBtn.handlers}
+          >
+            <RotateCw className="w-5 h-5 sm:w-6 sm:h-6" />
+          </button>
 
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label="Move Right"
-          className={`${baseButtonClass} h-12`}
-          {...rightHold}
-        >
-          <ArrowRight className="w-5 h-5" />
-        </button>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Hard Drop"
+            data-pressed={dropBtn.isPressed}
+            className={makeBtnClass(
+              dropBtn.isPressed,
+              'bg-[#9770E4] border-[#7B55C8] text-white text-sm sm:text-base shadow-[0_4px_0_#6B47BD]',
+              'shadow-[0_1px_0_#6B47BD] bg-[#865FD6]'
+            )}
+            {...dropBtn.handlers}
+          >
+            DROP
+          </button>
+        </div>
 
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label="Rotate"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            if (!disabled) onRotate();
-          }}
-          className={`${baseButtonClass} h-12 bg-[#EAE0FB]`}
-        >
-          <RotateCw className="w-5 h-5" />
-        </button>
+        {/* Bottom Row: Directional Controls (Left, Down, Right) */}
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Move Left"
+            data-pressed={leftBtn.isPressed}
+            className={makeBtnClass(
+              leftBtn.isPressed,
+              'bg-[#EDE5FA] border-[#C9B4F0] text-[#3F2E61] shadow-[0_4px_0_#C2ACEB]',
+              'shadow-[0_1px_0_#C2ACEB] bg-[#E3D7F8]'
+            )}
+            {...leftBtn.handlers}
+          >
+            <ArrowLeft className="w-6 h-6" />
+          </button>
 
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label="Hard Drop"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            if (!disabled) onHardDrop();
-          }}
-          className="flex items-center justify-center gap-1 h-12 rounded-2xl border border-[#8E68DA] bg-[#9B74E6] text-white shadow-[0_4px_0_#7952C7] active:translate-y-[2px] active:shadow-[0_2px_0_#7952C7] transition-all duration-100 select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6944B5] disabled:opacity-50"
-        >
-          <ChevronsDown className="w-5 h-5" />
-        </button>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Soft Drop"
+            data-pressed={downBtn.isPressed}
+            className={makeBtnClass(
+              downBtn.isPressed,
+              'bg-[#DEF4FC] border-[#9CD8EE] text-[#225870] shadow-[0_4px_0_#88C8E0]',
+              'shadow-[0_1px_0_#88C8E0] bg-[#CEECFA]'
+            )}
+            {...downBtn.handlers}
+          >
+            <ArrowDown className="w-6 h-6" />
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Move Right"
+            data-pressed={rightBtn.isPressed}
+            className={makeBtnClass(
+              rightBtn.isPressed,
+              'bg-[#EDE5FA] border-[#C9B4F0] text-[#3F2E61] shadow-[0_4px_0_#C2ACEB]',
+              'shadow-[0_1px_0_#C2ACEB] bg-[#E3D7F8]'
+            )}
+            {...rightBtn.handlers}
+          >
+            <ArrowRight className="w-6 h-6" />
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -5,19 +5,25 @@ import { TetrominoType } from '../game/types';
 interface NextPiecePreviewProps {
   nextType: TetrominoType | null;
   compact?: boolean;
+  mini?: boolean;
+  dimmed?: boolean;
+  label?: string;
 }
 
 export const NextPiecePreview: React.FC<NextPiecePreviewProps> = ({
   nextType,
   compact = false,
+  mini = false,
+  dimmed = false,
+  label = 'Next piece',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const width = compact ? 64 : 116;
-    const height = compact ? 44 : 84;
+    const width = mini ? 48 : compact ? 64 : 112;
+    const height = mini ? 34 : compact ? 44 : 76;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     canvas.width = Math.round(width * dpr);
@@ -30,13 +36,13 @@ export const NextPiecePreview: React.FC<NextPiecePreviewProps> = ({
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     renderNextPieceCanvas(ctx, width, height, nextType);
-  }, [nextType, compact]);
+  }, [nextType, compact, mini]);
 
   return (
     <canvas
       ref={canvasRef}
-      aria-label={nextType ? `Next piece: ${nextType}` : 'Next piece preview'}
-      className="block mx-auto"
+      aria-label={nextType ? `${label}: ${nextType}` : `${label} empty`}
+      className={`block mx-auto transition-opacity duration-150 ${dimmed ? 'opacity-45' : 'opacity-100'}`}
     />
   );
 };

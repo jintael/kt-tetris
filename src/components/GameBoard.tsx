@@ -13,6 +13,7 @@ interface GameBoardProps {
   score: number;
   bestScore: number;
   isNewBest: boolean;
+  isTouchLayout: boolean;
   onStart: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -27,6 +28,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   score,
   bestScore,
   isNewBest,
+  isTouchLayout,
   onStart,
   onResume,
   onRestart,
@@ -45,12 +47,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
-      // Account for inner frame padding + border (16px total horizontal, 16px total vertical)
-      const availW = Math.max(160, rect.width - 18);
-      const availH = Math.max(320, rect.height - 18);
+      // Account for inner frame padding + border (18px total horizontal, 18px total vertical)
+      const availW = Math.max(100, rect.width - 18);
+      const availH = Math.max(200, rect.height - 18);
 
       const cellSize = Math.max(
-        14,
+        10,
         Math.min(34, Math.floor(Math.min(availW / BOARD_COLS, availH / BOARD_ROWS)))
       );
 
@@ -69,7 +71,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       observer.disconnect();
       window.removeEventListener('resize', updateSize);
     };
-  }, []);
+  }, [isTouchLayout]);
 
   // Render canvas whenever game state changes or during line-clear flash animation
   useEffect(() => {
@@ -118,7 +120,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 min-h-0 w-full flex items-center justify-center md:flex-initial md:w-auto md:h-[min(74vh,690px)] md:aspect-[1/2]"
+      className={
+        isTouchLayout
+          ? 'relative flex-1 min-h-0 w-full flex items-center justify-center'
+          : 'relative flex-1 min-h-0 w-full flex items-center justify-center md:flex-initial md:w-auto md:h-[min(74vh,690px)] md:aspect-[1/2]'
+      }
     >
       <div
         className="relative rounded-[26px] p-2 bg-[#E9DDFB] border-2 border-[#D2BEF5] shadow-[0_16px_38px_-10px_rgba(122,95,176,0.25)]"

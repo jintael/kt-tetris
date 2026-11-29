@@ -65,6 +65,10 @@ class SoundManager {
     this.playTone(460, 0.07, 'sine', 0.045, 0, 620);
   }
 
+  public playHold() {
+    this.playTone(520, 0.08, 'sine', 0.045, 0, 680);
+  }
+
   public playLock() {
     this.playTone(220, 0.07, 'triangle', 0.045, 0, 170);
   }
