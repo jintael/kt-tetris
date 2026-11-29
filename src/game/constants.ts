@@ -1,9 +1,21 @@
-import { BlockPalette, TetrominoType } from './types';
+import { BlockPalette, Difficulty, TetrominoType } from './types';
 
 export const BOARD_COLS = 10;
 export const BOARD_ROWS = 20;
 
 export const BEST_SCORE_STORAGE_KEY = 'pastel_tetris_best_score_v1';
+export const RANKING_STORAGE_KEY = 'pastel_tetris_top10_rankings_v1';
+
+export const DIFFICULTY_ORDER: Difficulty[] = ['easy', 'normal', 'hard'];
+
+export const DIFFICULTY_CONFIG: Record<
+  Difficulty,
+  { label: string; initialDropMs: number; minDropMs: number }
+> = {
+  easy: { label: 'Easy', initialDropMs: 1000, minDropMs: 120 },
+  normal: { label: 'Normal', initialDropMs: 700, minDropMs: 95 },
+  hard: { label: 'Hard', initialDropMs: 450, minDropMs: 75 },
+};
 
 export const TETROMINO_TYPES: TetrominoType[] = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
 

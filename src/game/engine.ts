@@ -1,13 +1,14 @@
 import {
   BOARD_COLS,
   BOARD_ROWS,
+  DIFFICULTY_CONFIG,
   I_KICKS,
   JLSTZ_KICKS,
   LINE_SCORE_MULTIPLIER,
   TETROMINO_SHAPES,
   TETROMINO_TYPES,
 } from './constants';
-import { ActivePiece, Board, RotationState, TetrominoType } from './types';
+import { ActivePiece, Board, Difficulty, RotationState, TetrominoType } from './types';
 
 export function createEmptyBoard(): Board {
   return Array.from({ length: BOARD_ROWS }, () => Array(BOARD_COLS).fill(null));
@@ -190,7 +191,7 @@ export function calculateLevel(totalLines: number): number {
   return Math.floor(totalLines / 10) + 1;
 }
 
-export function getDropIntervalMs(level: number): number {
-  // Starts pleasant at 780ms on level 1, ramps cleanly down to 95ms
-  return Math.max(95, Math.round(780 * Math.pow(0.86, level - 1)));
+export function getDropIntervalMs(level: number, difficulty: Difficulty = 'normal'): number {
+  const { initialDropMs, minDropMs } = DIFFICULTY_CONFIG[difficulty];
+  return Math.max(minDropMs, Math.round(initialDropMs * Math.pow(0.86, level - 1)));
 }

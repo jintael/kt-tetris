@@ -6,6 +6,7 @@ import { PastelDecorations } from './components/PastelDecorations';
 import { TouchControls } from './components/TouchControls';
 import {
   BEST_SCORE_STORAGE_KEY,
+  DIFFICULTY_CONFIG,
   LOCK_DELAY_MS,
   MAX_LOCK_RESETS,
 } from './game/constants';
@@ -24,12 +25,15 @@ import {
   tryMovePiece,
   tryRotatePieceCW,
 } from './game/engine';
+import { loadRankings, recordRankingScore } from './game/ranking';
 import { sound } from './game/sound';
 import {
   ActivePiece,
   Board,
+  Difficulty,
   GameStatus,
   LineClearEffect,
+  RankEntry,
   TetrominoType,
 } from './game/types';
 
@@ -40,12 +44,15 @@ interface EngineState {
   nextType: TetrominoType;
   heldType: TetrominoType | null;
   hasHeldThisTurn: boolean;
+  difficulty: Difficulty;
   score: number;
   bestScore: number;
   lines: number;
   level: number;
   status: GameStatus;
   isNewBest: boolean;
+  rankings: RankEntry[];
+  lastRankEntryId: string | null;
   lastGravityTime: number;
   lockTimerStart: number | null;
   lockResets: number;
@@ -72,15 +79,21 @@ function getLayoutProfile(): LayoutProfile {
   return { isTouchLayout, isLandscape, isShortLandscape };
 }
 
-function loadBestScore(): number {
+function loadBestScore(rankings: RankEntry[]): number {
+  let storedBest = 0;
   try {
     const raw = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
-    if (!raw) return 0;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    if (raw) {
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        storedBest = parsed;
+      }
+    }
   } catch {
-    return 0;
+    // Ignore storage errors
   }
+  const topRankingScore = rankings.length > 0 ? rankings[0].score : 0;
+  return Math.max(storedBest, topRankingScore);
 }
 
 function saveBestScore(score: number) {
@@ -100,8 +113,12 @@ function pullFromBag(bag: TetrominoType[]): { type: TetrominoType; nextBag: Tetr
   };
 }
 
-function createInitialEngineState(status: GameStatus): EngineState {
-  const initialBest = loadBestScore();
+function createInitialEngineState(
+  status: GameStatus,
+  difficulty: Difficulty = 'normal'
+): EngineState {
+  const rankings = loadRankings();
+  const initialBest = loadBestScore(rankings);
   const firstBag = createBag();
   const firstDraw = pullFromBag(firstBag);
   const secondDraw = pullFromBag(firstDraw.nextBag);
@@ -115,12 +132,15 @@ function createInitialEngineState(status: GameStatus): EngineState {
     nextType: status === 'PLAYING' ? secondDraw.type : firstDraw.type,
     heldType: null,
     hasHeldThisTurn: false,
+    difficulty,
     score: 0,
     bestScore: initialBest,
     lines: 0,
     level: 1,
     status,
     isNewBest: false,
+    rankings,
+    lastRankEntryId: null,
     lastGravityTime: performance.now(),
     lockTimerStart: null,
     lockResets: 0,
@@ -130,7 +150,7 @@ function createInitialEngineState(status: GameStatus): EngineState {
 }
 
 export default function App() {
-  const engineRef = useRef<EngineState>(createInitialEngineState('READY'));
+  const engineRef = useRef<EngineState>(createInitialEngineState('READY', 'normal'));
 
   const [board, setBoard] = useState<Board>(() => engineRef.current.board);
   const [activePiece, setActivePiece] = useState<ActivePiece | null>(
@@ -139,12 +159,15 @@ export default function App() {
   const [nextType, setNextType] = useState<TetrominoType>(() => engineRef.current.nextType);
   const [heldType, setHeldType] = useState<TetrominoType | null>(null);
   const [hasHeldThisTurn, setHasHeldThisTurn] = useState<boolean>(false);
+  const [difficulty, setDifficulty] = useState<Difficulty>(() => engineRef.current.difficulty);
   const [score, setScore] = useState<number>(0);
   const [bestScore, setBestScore] = useState<number>(() => engineRef.current.bestScore);
   const [lines, setLines] = useState<number>(0);
   const [level, setLevel] = useState<number>(1);
   const [status, setStatus] = useState<GameStatus>('READY');
   const [isNewBest, setIsNewBest] = useState<boolean>(false);
+  const [rankings, setRankings] = useState<RankEntry[]>(() => engineRef.current.rankings);
+  const [lastRankEntryId, setLastRankEntryId] = useState<string | null>(null);
   const [lineClearEffect, setLineClearEffect] = useState<LineClearEffect | null>(null);
   const [muted, setMuted] = useState<boolean>(false);
   const [layout, setLayout] = useState<LayoutProfile>(getLayoutProfile);
@@ -171,13 +194,38 @@ export default function App() {
     setNextType(s.nextType);
     setHeldType(s.heldType);
     setHasHeldThisTurn(s.hasHeldThisTurn);
+    setDifficulty(s.difficulty);
     setScore(s.score);
     setBestScore(s.bestScore);
     setLines(s.lines);
     setLevel(s.level);
     setStatus(s.status);
     setIsNewBest(s.isNewBest);
+    setRankings(s.rankings);
+    setLastRankEntryId(s.lastRankEntryId);
     setLineClearEffect(s.lineClearEffect);
+  }, []);
+
+  const triggerGameOver = useCallback(() => {
+    const s = engineRef.current;
+    if (s.status === 'GAME_OVER') return;
+
+    s.activePiece = null;
+    s.status = 'GAME_OVER';
+    s.lockTimerStart = null;
+    sound.playGameOver();
+
+    const { rankings: updatedRankings, insertedId } = recordRankingScore(s.score, s.difficulty);
+    s.rankings = updatedRankings;
+    s.lastRankEntryId = insertedId;
+
+    const topScore = updatedRankings.length > 0 ? updatedRankings[0].score : 0;
+    if (topScore > s.bestScore) {
+      s.bestScore = topScore;
+    }
+    if (s.score >= s.bestScore && s.score > 0) {
+      saveBestScore(s.score);
+    }
   }, []);
 
   const addScore = useCallback((points: number) => {
@@ -191,30 +239,41 @@ export default function App() {
     }
   }, []);
 
-  const spawnNextOrGameOver = useCallback((now: number, resetHold = true) => {
-    const s = engineRef.current;
-    const spawned = spawnPiece(s.nextType);
-    const nextDraw = pullFromBag(s.bag);
-    s.bag = nextDraw.nextBag;
-    s.nextType = nextDraw.type;
+  const selectDifficulty = useCallback(
+    (nextDifficulty: Difficulty) => {
+      const s = engineRef.current;
+      // Do not allow changing difficulty during active or paused gameplay
+      if (s.status === 'PLAYING' || s.status === 'PAUSED') return;
+      s.difficulty = nextDifficulty;
+      syncUiFromEngine();
+    },
+    [syncUiFromEngine]
+  );
 
-    if (resetHold) {
-      s.hasHeldThisTurn = false;
-    }
+  const spawnNextOrGameOver = useCallback(
+    (now: number, resetHold = true) => {
+      const s = engineRef.current;
+      const spawned = spawnPiece(s.nextType);
+      const nextDraw = pullFromBag(s.bag);
+      s.bag = nextDraw.nextBag;
+      s.nextType = nextDraw.type;
 
-    if (!isValidPosition(s.board, spawned.matrix, spawned.x, spawned.y)) {
-      s.activePiece = null;
-      s.status = 'GAME_OVER';
+      if (resetHold) {
+        s.hasHeldThisTurn = false;
+      }
+
+      if (!isValidPosition(s.board, spawned.matrix, spawned.x, spawned.y)) {
+        triggerGameOver();
+        return;
+      }
+
+      s.activePiece = spawned;
+      s.lastGravityTime = now;
       s.lockTimerStart = null;
-      sound.playGameOver();
-      return;
-    }
-
-    s.activePiece = spawned;
-    s.lastGravityTime = now;
-    s.lockTimerStart = null;
-    s.lockResets = 0;
-  }, []);
+      s.lockResets = 0;
+    },
+    [triggerGameOver]
+  );
 
   const lockActivePiece = useCallback(
     (now: number, fromHardDrop = false) => {
@@ -228,8 +287,7 @@ export default function App() {
       s.lockResets = 0;
 
       if (overflowed) {
-        s.status = 'GAME_OVER';
-        sound.playGameOver();
+        triggerGameOver();
         syncUiFromEngine();
         return;
       }
@@ -254,19 +312,21 @@ export default function App() {
       spawnNextOrGameOver(now, true);
       syncUiFromEngine();
     },
-    [spawnNextOrGameOver, syncUiFromEngine]
+    [spawnNextOrGameOver, syncUiFromEngine, triggerGameOver]
   );
 
   const startGame = useCallback(() => {
-    const fresh = createInitialEngineState('PLAYING');
-    fresh.bestScore = Math.max(engineRef.current.bestScore, loadBestScore());
+    const selectedDifficulty = engineRef.current.difficulty;
+    const fresh = createInitialEngineState('PLAYING', selectedDifficulty);
+    fresh.bestScore = Math.max(engineRef.current.bestScore, loadBestScore(fresh.rankings));
     engineRef.current = fresh;
     syncUiFromEngine();
   }, [syncUiFromEngine]);
 
   const restartGame = useCallback(() => {
-    const fresh = createInitialEngineState('PLAYING');
-    fresh.bestScore = Math.max(engineRef.current.bestScore, loadBestScore());
+    const selectedDifficulty = engineRef.current.difficulty;
+    const fresh = createInitialEngineState('PLAYING', selectedDifficulty);
+    fresh.bestScore = Math.max(engineRef.current.bestScore, loadBestScore(fresh.rankings));
     engineRef.current = fresh;
     syncUiFromEngine();
   }, [syncUiFromEngine]);
@@ -399,10 +459,7 @@ export default function App() {
     } else {
       const swapped = spawnPiece(previousHeld);
       if (!isValidPosition(s.board, swapped.matrix, swapped.x, swapped.y)) {
-        s.activePiece = null;
-        s.status = 'GAME_OVER';
-        s.lockTimerStart = null;
-        sound.playGameOver();
+        triggerGameOver();
       } else {
         s.activePiece = swapped;
         s.lastGravityTime = now;
@@ -412,7 +469,7 @@ export default function App() {
     }
 
     syncUiFromEngine();
-  }, [spawnNextOrGameOver, syncUiFromEngine]);
+  }, [spawnNextOrGameOver, syncUiFromEngine, triggerGameOver]);
 
   // Main requestAnimationFrame game loop for gravity, lock delay, and line clear completion
   useEffect(() => {
@@ -441,7 +498,7 @@ export default function App() {
             syncUiFromEngine();
           }
         } else if (s.activePiece) {
-          const interval = getDropIntervalMs(s.level);
+          const interval = getDropIntervalMs(s.level, s.difficulty);
           if (now - s.lastGravityTime >= interval) {
             const movedDown = tryMovePiece(s.board, s.activePiece, 0, 1);
             if (movedDown) {
@@ -613,6 +670,7 @@ export default function App() {
   const ghostY = activePiece ? getGhostY(board, activePiece) : null;
   const controlsDisabled = status !== 'PLAYING';
   const showLandscapeTouchSplit = layout.isTouchLayout && layout.isLandscape;
+  const difficultyLabel = DIFFICULTY_CONFIG[difficulty].label;
 
   return (
     <div className="relative h-dvh w-full overflow-hidden flex flex-col items-center justify-center bg-[#FDF6EC] text-[#3B2D54] touch-manipulation select-none">
@@ -628,10 +686,14 @@ export default function App() {
               ghostY={ghostY}
               lineClearEffect={lineClearEffect}
               status={status}
+              difficulty={difficulty}
               score={score}
               bestScore={bestScore}
               isNewBest={isNewBest}
+              rankings={rankings}
+              lastRankEntryId={lastRankEntryId}
               isTouchLayout={true}
+              onSelectDifficulty={selectDifficulty}
               onStart={startGame}
               onResume={togglePause}
               onRestart={restartGame}
@@ -652,10 +714,15 @@ export default function App() {
 
           <aside className="w-[195px] sm:w-[235px] md:w-[265px] h-full shrink-0 rounded-[22px] bg-[#EDE5FA]/95 border-2 border-[#D4C2F4] shadow-[0_12px_32px_-10px_rgba(122,95,176,0.22)] p-3 sm:p-4 flex flex-col justify-between gap-2 overflow-hidden">
             <div className="flex items-center justify-between gap-2">
-              <h1 className="font-display text-base sm:text-lg font-bold text-[#3B2D54] tracking-tight whitespace-nowrap">
-                Pastel Tetris
-              </h1>
-              <div className="flex items-center gap-1">
+              <div className="min-w-0">
+                <h1 className="font-display text-base sm:text-lg font-bold text-[#3B2D54] tracking-tight whitespace-nowrap truncate">
+                  Pastel Tetris
+                </h1>
+                <div className="text-[11px] font-bold text-[#725F96]" data-testid="current-difficulty">
+                  Difficulty · {difficultyLabel}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={toggleMute}
@@ -745,11 +812,19 @@ export default function App() {
           {layout.isTouchLayout && (
             <header className="w-full max-w-[440px] shrink-0 rounded-[20px] bg-[#EDE5FA]/95 border border-[#D4C2F4] shadow-[0_8px_24px_-8px_rgba(122,95,176,0.2)] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
-                <h1 className="font-display text-lg font-bold text-[#3B2D54] tracking-tight whitespace-nowrap">
-                  Pastel Tetris
-                </h1>
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <h1 className="font-display text-lg font-bold text-[#3B2D54] tracking-tight whitespace-nowrap">
+                    Pastel Tetris
+                  </h1>
+                  <span
+                    className="text-xs font-bold text-[#6F5C92] whitespace-nowrap"
+                    data-testid="current-difficulty"
+                  >
+                    · {difficultyLabel}
+                  </span>
+                </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={toggleMute}
@@ -840,10 +915,14 @@ export default function App() {
             ghostY={ghostY}
             lineClearEffect={lineClearEffect}
             status={status}
+            difficulty={difficulty}
             score={score}
             bestScore={bestScore}
             isNewBest={isNewBest}
+            rankings={rankings}
+            lastRankEntryId={lastRankEntryId}
             isTouchLayout={layout.isTouchLayout}
+            onSelectDifficulty={selectDifficulty}
             onStart={startGame}
             onResume={togglePause}
             onRestart={restartGame}
@@ -857,8 +936,11 @@ export default function App() {
                   <h1 className="font-display text-2xl font-bold text-[#3B2D54] tracking-tight leading-none">
                     Pastel Tetris
                   </h1>
-                  <p className="mt-1 text-xs font-bold text-[#725F96]">
-                    10 × 20 Classic Arcade
+                  <p
+                    className="mt-1 text-xs font-bold text-[#725F96]"
+                    data-testid="current-difficulty"
+                  >
+                    10 × 20 · {difficultyLabel}
                   </p>
                 </div>
                 <button
@@ -894,7 +976,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Score, Best Score, Level & Lines */}
+              {/* Score, Best Score, Level, Lines & Difficulty */}
               <div className="rounded-2xl bg-[#F7F2FE] border border-[#DCCCF7] px-4 py-3.5 space-y-3">
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm font-bold text-[#6E5B91]">Score</span>
@@ -917,17 +999,23 @@ export default function App() {
 
                 <div className="h-px bg-[#E3D6FA]" />
 
-                <div className="grid grid-cols-2 gap-3 pt-0.5">
+                <div className="grid grid-cols-3 gap-2 pt-0.5">
                   <div>
                     <div className="text-xs font-bold text-[#746196]">Level</div>
                     <div className="font-display text-lg font-bold text-[#3B2D54] tabular-nums">
                       {level}
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-center">
                     <div className="text-xs font-bold text-[#746196]">Lines</div>
                     <div className="font-display text-lg font-bold text-[#3B2D54] tabular-nums">
                       {lines}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs font-bold text-[#746196]">Difficulty</div>
+                    <div className="font-display text-base font-bold text-[#3B2D54]">
+                      {difficultyLabel}
                     </div>
                   </div>
                 </div>

@@ -6,6 +6,15 @@ export type Board = BoardCell[][];
 
 export type GameStatus = 'READY' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+export interface RankEntry {
+  id: string;
+  score: number;
+  difficulty: Difficulty;
+  achievedAt: number;
+}
+
 export type RotationState = 0 | 1 | 2 | 3;
 
 export interface ActivePiece {
